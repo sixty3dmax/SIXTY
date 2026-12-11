@@ -1,6 +1,6 @@
 # SIXTY
 
-**[Download Standalone (Windows x64)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)** *(referral code: `76193`)*
+**[Download Standalone (Windows x64)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)**
 
 **SIXTY** is a high-performance Windows x64 fork based on **[VODKA](https://github.com/skuza-oss/vodka)** (an Xbox Series DirectX 12 compatibility layer derived from `larp`). It runs the title from a local copy you supply and focuses on pushing **native rendered frame rates** (without Frame Generation), tighter CPU frame pacing, preserving **Ray-Traced Global Illumination**, and clean sandboxed setup.
 
@@ -42,7 +42,7 @@ If you want one-click automatic P2P updates instead of downloading zips manually
 
 ![Curator Setup](docs/curator-setup.png)
 
-3. Open **`[SIXTY]`**, click **Download**, and enter code **`76193`**.
+3. Open **`[SIXTY]`** and click **Download**.
 4. Click **Choose local folder** and point it to your existing local files folder (read-only; saves and shader caches stay separate).
 
 Direct link:
