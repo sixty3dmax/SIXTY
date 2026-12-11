@@ -1,6 +1,6 @@
 # SIXTY
 
-**[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)** *(referral code: `76193`)*
+**[Download Standalone (Windows x64)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.4/SIXTY-v2.4-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)** *(referral code: `76193`)*
 
 **SIXTY** is a high-performance Windows x64 fork based on **[VODKA](https://github.com/skuza-oss/vodka)** (an Xbox Series DirectX 12 compatibility layer derived from `larp`). It runs the title from a local copy you supply and focuses on pushing **native rendered frame rates** (without Frame Generation), tighter CPU frame pacing, preserving **Ray-Traced Global Illumination**, and clean sandboxed setup.
 
@@ -22,7 +22,20 @@ In the latest **v2.3 (RC3)** CPU & pacing pass at **1440p Optimized High** (DLSS
 
 ## Download
 
-Builds and updates are hosted via [DODGED](https://getdodged.com/) ([source](https://github.com/getdodged/dodged)):
+### Option 1: Standalone (Portable Zip, No Extra Launcher)
+
+Download **[`SIXTY-v2.4-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/releases/download/v2.4/SIXTY-v2.4-windows-x64.zip)** (or browse [GitHub Releases](https://github.com/sixty3dmax/SIXTY/releases/latest)) and extract it anywhere:
+
+- **GUI Launcher (recommended):** run `launcher.exe`, click **Browse...**, and select your existing game files folder (`game_scarlett_master.exe`). Saves, settings, and shader caches stay portable in `user-data\`.
+- **Direct CLI (same as VODKA / `larp`):**
+  ```powershell
+  .\Run-SIXTY-CLI.ps1 -GameExe "C:\path\to\game_scarlett_master.exe"
+  ```
+  *(Pass `-Console series-s` on 8-10 GB GPUs. `Run-SIXTY-CLI.ps1` wires `LARP_DLSS_PATH`, `LARP_FSR_PATH`, `LARP_SHADER_REPLACE`, and runs `bin\runtime\larp.exe` directly — `streamline\`, `xess\`, `SDL3.dll`, and `D3D12\` load automatically beside `larp.exe`.)*
+
+### Option 2: Convenient Launcher & Auto-Updates ([DODGED](https://getdodged.com/))
+
+If you want one-click automatic P2P updates instead of downloading zips manually, SIXTY is also hosted on **[DODGED](https://getdodged.com/)** ([source](https://github.com/getdodged/dodged)):
 
 1. Install [DODGED](https://getdodged.com/) (`v0.1.34+`).
 2. Open **Home -> Curator board** and subscribe to **Curator `№3 · 42e63a9f`**.
@@ -37,8 +50,6 @@ Direct link:
 dodged://-239/8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3
 ```
 
-Changelogs and `SHA256SUMS.txt` are posted under [Releases](https://github.com/sixty3dmax/SIXTY/releases).
-
 ---
 
 ## What's New in SIXTY (on top of VODKA)
@@ -48,7 +59,7 @@ Changelogs and `SHA256SUMS.txt` are posted under [Releases](https://github.com/s
   - Restores Variable Rate Shading (VRS) state cleanly across command-list splits.
   - Fixes wet-asphalt specular/LUT precision artifacts in tiled PBR shaders.
   - Volumetric fog wave-broadcast cleanup, RCAS and DLSS-G scratch reclamation, and Reflex/XeFG pacing ownership fix.
-- **Unified DirectX 12 Runtime:** single runtime with NVIDIA DLSS, AMD FSR, Intel XeSS, `Native 100% (DLAA / AA only)`, Ray-Traced GI preserved, and uncapped FPS.
+- **Unified DirectX 12 Runtime:** single runtime with NVIDIA DLSS (+ Streamline 2.14.16 DLSS Frame Generation 2x/3x/4x & Reflex), AMD FSR 3.1.6 (+ 2x FG), Intel XeSS 3.0.2 (+ XeSS FG), `Native 100% (DLAA / AA only)`, SDL 3.4.20 controller support (DualSense/DS4), Ray-Traced GI preserved, and uncapped FPS.
 - **Native Win32 Launcher & Built-in Save Manager (`launcher/`):**
   - Lightweight, zero-dependency, DPI-aware native Win32 settings dialog synced two-way with the in-game `F10` menu.
   - **Import Saves:** auto-detects saves from VODKA, standalone `larp`, or backups at any folder depth (`data`, `7952987A`, `saves`, XUID, or container folder) and automatically backs up existing saves before overwriting.
@@ -93,14 +104,18 @@ The release binary is written to `launcher/target/release/launcher.exe` (`+crt-s
 
 ---
 
-## Release Verification (`v2.3` / Release #7)
+## Release Verification (`v2.4` / Release #8)
 
 Verify downloaded binaries against `SHA256SUMS.txt` on the [Releases](https://github.com/sixty3dmax/SIXTY/releases) page:
 
-- **Record ID:** `8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3`
-- **Release #7 `manifestHash`:** `4ad682c27423bb4dcd7349c7b385aa9dcff9265292afb94f12eeb4259f7bfd61`
+- **`SIXTY-v2.4-windows-x64.zip` SHA-256:** `C6523B6A3622EE1452FC6F43B56A756BDE37668FC1AE4A605CA80D588D848325`
+- **Record ID (DODGED):** `8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3`
+- **Release #8 `manifestHash`:** `0aebe790f323ba2caaee0f3c9d14363b169c3ddacec069a038e53ca043c3cd06`
 - **`launcher.exe` SHA-256:** `09DAB06D3067019449571C936A84AA66D8667F9B15433887B2F9BF44A320CC0E`
 - **`bin/runtime/larp.exe` SHA-256:** `854A66BE3F74CDD5C10DC3B58D7F8335B725A8E297957EC1B2360835FB2BF09F`
+- **`bin/runtime/streamline/sl.interposer.dll` SHA-256:** `B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF`
+- **`bin/runtime/xess/libxess.dll` SHA-256:** `251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7`
+- **`bin/runtime/SDL3.dll` SHA-256:** `66844F10251CC1C10619ED5D8E4E3224F564900EE6D69BA87D63DE782ADDAE40`
 
 ---
 
