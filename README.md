@@ -1,6 +1,6 @@
 # SIXTY
 
-**[Download Standalone (Windows x64)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)**
+**[Download Windows x64 (`v2.5.3`)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)**
 
 **SIXTY** is a high-performance Windows x64 fork based on **[VODKA](https://github.com/skuza-oss/vodka)** (an Xbox Series DirectX 12 compatibility layer derived from `larp`). It runs the title from a local copy you supply and focuses on pushing **native rendered frame rates** (without Frame Generation), tighter CPU frame pacing, preserving **Ray-Traced Global Illumination**, and clean sandboxed setup.
 
@@ -22,8 +22,6 @@ In the latest **v2.3 (RC3)** CPU & pacing pass at **1440p Optimized High** (DLSS
 
 ## Download
 
-### Option 1: Standalone (Portable Zip, No Extra Launcher)
-
 Download **[`SIXTY-v2.5.3-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** (or browse [GitHub Releases](https://github.com/sixty3dmax/SIXTY/releases/latest)) and extract it anywhere:
 
 - **GUI Launcher (recommended):** run `launcher.exe`, click **Browse...**, and select your existing game files folder (`game_scarlett_master.exe`). Saves, settings, and shader caches stay portable in `user-data\`.
@@ -32,23 +30,6 @@ Download **[`SIXTY-v2.5.3-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/
   .\Run-SIXTY-CLI.ps1 -GameExe "C:\path\to\game_scarlett_master.exe"
   ```
   *(Pass `-Console series-s` on 8-10 GB GPUs. `Run-SIXTY-CLI.ps1` wires `LARP_DLSS_PATH`, `LARP_FSR_PATH`, `LARP_SHADER_REPLACE`, and runs `bin\runtime\larp.exe` directly — `streamline\`, `xess\`, `SDL3.dll`, and `D3D12\` load automatically beside `larp.exe`.)*
-
-### Option 2: Convenient Launcher & Auto-Updates ([DODGED](https://getdodged.com/))
-
-If you want one-click automatic P2P updates instead of downloading zips manually, SIXTY is also hosted on **[DODGED](https://getdodged.com/)** ([source](https://github.com/getdodged/dodged)):
-
-1. Install [DODGED](https://getdodged.com/) (`v0.1.34+`).
-2. Open **Home -> Curator board** and subscribe to **Curator `№3 · 42e63a9f`**.
-
-![Curator Setup](docs/curator-setup.png)
-
-3. Open **`[SIXTY]`** and click **Download**.
-4. Click **Choose local folder** and point it to your existing local files folder (read-only; saves and shader caches stay separate).
-
-Direct link:
-```text
-dodged://-239/8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3
-```
 
 ---
 
@@ -118,13 +99,11 @@ The standalone launcher binary is written to `launcher/target/release/launcher.e
 
 ---
 
-## Release Verification (`v2.5.3` / Release #13)
+## Release Verification (`v2.5.3`)
 
 Verify downloaded binaries against `SHA256SUMS.txt` on the [Releases](https://github.com/sixty3dmax/SIXTY/releases) page:
 
 - **`SIXTY-v2.5.3-windows-x64.zip` SHA-256:** `0DC5C0DC7360703350BF726B250EA25E8D7AD5BD3FC7334F187EDD6FE6498C9B`
-- **Record ID (DODGED):** `8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3`
-- **Release #13 `manifestHash`:** `d29ef8fd150a2435e5f6303a3242cdfc9d0fcd7eecc0ec71ddd347051a952a49`
 - **`launcher.exe` SHA-256:** `B8201481B7769742010957D4C41E193D0C58805DFA47F787F1D4C07E52512FEC`
 - **`bin/runtime/larp.exe` SHA-256:** `FC0FAA8298B385D023721FD7D65C1F8D26410D7BA4D27109A66BD530C4DFA30D`
 - **`bin/runtime/streamline/sl.interposer.dll` SHA-256:** `B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF`
