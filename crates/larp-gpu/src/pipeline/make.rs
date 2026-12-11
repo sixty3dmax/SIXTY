@@ -170,7 +170,37 @@ impl Pending {
         // Never perform a second independent driver creation for a live hint.
         let hint = if warming { self.take_live_hint() } else { None };
         let native = hint.filter(|_| live_room_now()).map(|h| h.native);
-        let (mut made, passed, retained) = super::blobs::unless_on_disk(warming, native, host);
+        let expected = if warming && native.is_none() {
+            super::manifest::expected(&self.key)
+        } else {
+            None
+        };
+        let decision = super::manifest::warm_decision(
+            super::manifest::mode(),
+            warming && native.is_none(),
+            expected.is_some(),
+            expected.as_deref().is_some_and(super::blobs::on_disk),
+        );
+        let skip = decision == super::manifest::Warm::Skip;
+        let (mut made, passed, retained) = if skip {
+            (None, true, false)
+        } else {
+            forget_described();
+            let (made, passed, retained) = super::blobs::unless_on_disk(warming, native, host);
+            let name = super::blobs::take_last_name();
+            let checked = match (decision, expected.as_deref()) {
+                (super::manifest::Warm::Verify, Some(expected)) => {
+                    super::manifest::verified(&self.key, expected, name.as_deref())
+                }
+                _ => true,
+            };
+            if made.is_some() || passed {
+                super::manifest::note(&self.key, name, super::samplers::take_run_own());
+            } else if !checked {
+                super::manifest::forget(&self.key);
+            }
+            (made, passed, retained)
+        };
         if let Some(h) = hint {
             tracing::info!(pso_key=%self.key, prior_cached_ms=h.ms,
                 reserve_ok=native.is_some(), skipped=passed, driver_accepted=retained,
@@ -178,14 +208,28 @@ impl Pending {
         }
         if passed {
             match self.finish_indexed() {
-                IndexedFinish::Release => {notify_done();return;}
+                IndexedFinish::Release => {
+                    if skip {
+                        super::blobs::PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+                        super::manifest::SKIPPED.fetch_add(1, Ordering::Relaxed);
+                    }
+                    notify_done();
+                    return;
+                }
                 IndexedFinish::RecheckOnSameMaker => {
                     // The just-finished ordinary path skipped the native call entirely.
                     // Keep MAKING; an intervening real ask takes precedence on re-entry.
                     self.make_kind(speculative);
                     return;
                 }
-                IndexedFinish::Demand => made=host(),
+                IndexedFinish::Demand => {
+                    forget_described();
+                    made = host();
+                    if made.is_some() {
+                        let name = super::blobs::take_last_name();
+                        super::manifest::note(&self.key, name, super::samplers::take_run_own());
+                    }
+                }
             }
         }
         if (speculative || native.is_some()) && warming && !passed && made.is_none() {
@@ -193,7 +237,12 @@ impl Pending {
                 notify_done();
                 return;
             }
+            forget_described();
             made = host();
+            if made.is_some() {
+                let name = super::blobs::take_last_name();
+                super::manifest::note(&self.key, name, super::samplers::take_run_own());
+            }
         }
         let compute = made.is_some() && self.computes();
         let pin = retained && made.is_some() && live_room_now();
@@ -1080,6 +1129,9 @@ fn listed() {
     HOLD.store(true, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(|| {
         let began = Instant::now();
+        // Before any listed pipeline is queued: those it names with a blob on
+        // disk are passed over undescribed (`Pending::make`).
+        super::manifest::load();
         let list = super::created::list();
         let hot = super::blobs::startup_hot();
         let containers = super::created::containers();
@@ -1327,6 +1379,24 @@ fn finished() {
     }
 }
 
+/// Forgets what this thread's last description left for the warm manifest
+/// before [`Pending::make`] describes a pipeline.
+fn forget_described() {
+    let _ = super::blobs::take_last_name();
+    let _ = super::samplers::take_run_own();
+}
+
+/// `LARP_HIDE_PIPELINE_BANNER`: hides the top-of-screen "Compiling pipelines"
+/// progress banner while keeping startup holding and background compilation intact.
+fn hide_pipeline_banner() -> bool {
+    static HIDE: OnceLock<bool> = OnceLock::new();
+    *HIDE.get_or_init(|| {
+        std::env::var("LARP_HIDE_PIPELINE_BANNER").ok().is_some_and(|v| {
+            matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
+        })
+    })
+}
+
 /// Starts the thread that shows the queue's progress across the top of
 /// the picture while pipelines are being made, a bar and "made / of" for
 /// the batch since the queue was last empty (while the title is held, and
@@ -1335,7 +1405,8 @@ fn progress() {
     /// A batch smaller than this after the hold is not shown: a handful
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
-    let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(|| {
+    let hide_banner = hide_pipeline_banner();
+    let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
         // What was finished when the batch began, and since when the queue is empty.
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
@@ -1352,7 +1423,12 @@ fn progress() {
                     HOLD.store(false, Ordering::Relaxed);
                     AVAILABLE.notify_all();
                     sync_driver_compiler_priority(false);
-                    tracing::info!(made, "pipelines: every queued one is made, the title gets its input");
+                    tracing::info!(
+                        made,
+                        skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+                        manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
+                        "pipelines: every queued one is made, the title gets its input"
+                    );
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = FINISHED.load(Ordering::Relaxed);
@@ -1364,7 +1440,7 @@ fn progress() {
             } else {
                 empty_since = None;
             }
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
+            if !hide_banner && (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
                 shown = Some((made, of));
                 crate::overlay::show_at_top(progress_panel(made, of));
             }
@@ -2167,6 +2243,7 @@ fn say_drained() {
             kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
             released_unasked = RELEASED.load(Ordering::Relaxed),
             not_made_blob_on_disk = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
+            manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
             lasting_waits_kept = KEPT[0].load(Ordering::Relaxed),
             lasting_waits_lost = KEPT[1].load(Ordering::Relaxed),
             lasting_wait_ms = KEPT_MS.load(Ordering::Relaxed),

@@ -117,7 +117,15 @@ pub fn launch_runtime(env: &LaunchEnv, gpu: &GpuInfo, cfg: &LauncherConfig) -> R
 
     let bin_root = env.app_dir.join("bin");
     let runtime_dir = bin_root.join("runtime");
-    let runtime_exe = runtime_dir.join("larp.exe");
+    let runtime_exe = {
+        let primary = runtime_dir.join("larp.exe");
+        let alt = runtime_dir.join("vodka.exe");
+        if primary.is_file() || !alt.is_file() {
+            primary
+        } else {
+            alt
+        }
+    };
     let shader_replace_dir = runtime_dir.join("shader-replace");
     let bundled_bindings = runtime_dir.join("bindings.ini");
     let dlss_dir = bin_root.join("dlss");
@@ -128,7 +136,7 @@ pub fn launch_runtime(env: &LaunchEnv, gpu: &GpuInfo, cfg: &LauncherConfig) -> R
 
     if !runtime_exe.is_file() {
         bail!(
-            "Game runtime executable not found: {}\nVerify your game installation in DODGED.",
+            "Game runtime executable not found: {}\nRe-extract the release archive or verify your installation.",
             runtime_exe.display()
         );
     }
@@ -136,8 +144,13 @@ pub fn launch_runtime(env: &LaunchEnv, gpu: &GpuInfo, cfg: &LauncherConfig) -> R
     let ds_cap_gb = compute_dstorage_cap_gb(&env.save_dir);
     let play_log_path = env.logs_dir.join("play.log");
     let mut log_sink = BoundedLog::open(&play_log_path);
+    let banner_title = if env.in_appcontainer {
+        "=== DODGED Game Launcher ==="
+    } else {
+        "=== SIXTY Launcher ==="
+    };
     let banner = format!(
-        "=== DODGED Game Launcher ===\r\n\
+        "{banner_title}\r\n\
          gpu: {} ({}, vendor={})\r\n\
          runtime: {}\r\n\
          title: {} (TitleId={})\r\n\

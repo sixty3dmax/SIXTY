@@ -108,6 +108,11 @@ static INVERT_Y: AtomicBool = AtomicBool::new(false);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static RIGHT_STICK_OVERRIDE: AtomicBool = AtomicBool::new(false);
 static STICK_ROUTED: AtomicBool = AtomicBool::new(false);
+/// True when `look_pull` ran with camera look disabled on the `LookInputBlock`
+/// itself (`[block + 0x34c] == 0` or zero look scale `[block + 0x20/+0x30]`),
+/// meaning the game is running a camera-locked interaction/minigame while still
+/// calling `look_pull` every frame.
+static LOOK_LOCKED_BY_BLOCK: AtomicBool = AtomicBool::new(false);
 static RAW_DELTA: AtomicPair = AtomicPair::new();
 static STICK_DELTA: AtomicPair = AtomicPair::new();
 /// When the look last ran (µs since start), and the block, engine tick (ms),
@@ -216,6 +221,31 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     };
     // SAFETY: the stub's return-address slot.
     unsafe { *slot = ret };
+    // Check if GTA VI's own `look_pull` disabled camera look on this block:
+    // `0x140a050a6` zeroes heading/pitch when `[block + 0x34c] == 0`, and
+    // `0x140e4e51a`/`0x140e4e52c` multiply heading/pitch by `[block + 0x20..+0x28]`
+    // and `[block + 0x30..+0x38]`. When disabled, never inject 1:1 mouse deltas
+    // and signal `camera_locked_for_minigame()` so mouse routes to the right stick.
+    let block_locked = unsafe {
+        let count = (block as *const u8).add(0x34c).cast::<u32>().read_unaligned();
+        let s20 = (block as *const u8).add(0x20).cast::<f32>().read_unaligned();
+        let s24 = (block as *const u8).add(0x24).cast::<f32>().read_unaligned();
+        let s30 = (block as *const u8).add(0x30).cast::<f32>().read_unaligned();
+        let s34 = (block as *const u8).add(0x34).cast::<f32>().read_unaligned();
+        count == 0 || (s20 == 0.0 && s24 == 0.0) || (s30 == 0.0 && s34 == 0.0)
+    };
+    let was_locked = LOOK_LOCKED_BY_BLOCK.swap(block_locked, Ordering::Relaxed);
+    if block_locked != was_locked {
+        tracing::info!(
+            locked = block_locked,
+            "mouse aiming: LookInputBlock camera-look lock state changed"
+        );
+    }
+    if block_locked {
+        RAW_DELTA.clear();
+        return;
+    }
+
     let base = BASE.load(Ordering::Relaxed);
     // SAFETY: `ENGINE_TIME_MS` lies in the mapped title image when `base != 0`.
     let now_ms = if base != 0 {
@@ -278,6 +308,7 @@ fn take_delta(block: usize, engine_ms: u32) -> (i32, i32) {
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     if !CAPTURED.load(Ordering::Relaxed)
         || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
+        || STICK_ROUTED.load(Ordering::Relaxed)
         || radial_wheel_active()
         || now.saturating_sub(last) > STALE_US
     {
@@ -316,11 +347,15 @@ pub(crate) fn take_stick_delta() -> [i32; 2] {
     [dx, dy]
 }
 
-/// True when the gameplay look camera (`look_pull`) has gone idle while the mouse
-/// is captured in-world, indicating a locked-camera minigame (hotwiring, lockpicking, fishing).
+/// True when the gameplay look camera (`look_pull`) has gone idle or had its
+/// look inputs locked on `LookInputBlock` while the mouse is captured in-world,
+/// indicating a locked-camera minigame (hotwiring, car hijack, lockpicking, fishing).
 pub(crate) fn camera_locked_for_minigame() -> bool {
     if !installed() || !CAPTURED.load(Ordering::Relaxed) {
         return false;
+    }
+    if LOOK_LOCKED_BY_BLOCK.load(Ordering::Relaxed) {
+        return true;
     }
     let last = LAST_LOOK_US.load(Ordering::Relaxed);
     last != 0 && now_us().saturating_sub(last) >= MINIGAME_LOCK_US

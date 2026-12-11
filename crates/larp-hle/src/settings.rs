@@ -891,9 +891,52 @@ pub unsafe fn applying(block: *mut u8) {
     }
 }
 
-/// The output size this run's first settings apply made current: the size
-/// the title makes its targets at, once (`(0, 0)` before it).
-static RUN_OUTPUT: std::sync::Mutex<(u32, u32)> = std::sync::Mutex::new((0, 0));
+/// The output this run's first settings apply made current.
+struct RunOutput {
+    /// The size the title makes its targets at, once (`(0, 0)` before it).
+    size: (u32, u32),
+    /// Whether that is the listed size put in place of one the title does
+    /// not list ([`settle_output`]): kept so at every apply.
+    fell_back: bool,
+}
+
+static RUN_OUTPUT: std::sync::Mutex<RunOutput> = std::sync::Mutex::new(RunOutput {
+    size: (0, 0),
+    fell_back: false,
+});
+
+/// # Safety
+/// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
+unsafe fn settle_output(
+    block: *mut u8,
+    (width_at, height_at): (usize, usize),
+    first: bool,
+    run: &mut RunOutput,
+    patched: impl FnOnce() -> bool,
+) {
+    // SAFETY: inside the block (the table), by the caller.
+    unsafe {
+        if first {
+            run.size = (
+                read(block, width_at, Kind::U32) as u32,
+                read(block, height_at, Kind::U32) as u32,
+            );
+            let (w, h) = run.size;
+            if w != 0 && h != 0 && !larp_game::settings::title_lists(w, h) && !patched() {
+                let (lw, lh) = listed_within(w, h);
+                println!(
+                    "ui layout      output {w}x{h} is not one of the title's sizes and no any-resolution patches are in (see the uw: lines): {lw}x{lh}"
+                );
+                run.size = (lw, lh);
+                run.fell_back = true;
+            }
+        }
+        if run.fell_back {
+            write(block, width_at, Kind::U32, f64::from(run.size.0));
+            write(block, height_at, Kind::U32, f64::from(run.size.1));
+        }
+    }
+}
 
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
@@ -908,15 +951,32 @@ pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
+/// Whether `larp-ultrawide`'s any-resolution patches are in the title this run.
+static ANY_SIZE: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// Gives [`ANY_SIZE`]'s question: `patched` answers whether the any-resolution
+/// patches are in, and from then on that they stay as they are (`larp_ultrawide::settle`).
+pub fn any_size_patches(patched: impl Fn() -> bool + Send + Sync + 'static) {
+    let _ = ANY_SIZE.set(Box::new(patched));
+}
+
+fn any_size() -> bool {
+    ANY_SIZE.get().is_some_and(|patched| patched())
+}
+
+/// The largest of the title's own sizes inside `w` x `h` (the smallest of them when none fits).
+fn listed_within(w: u32, h: u32) -> (u32, u32) {
+    larp_game::settings::TITLE_SIZES
+        .iter()
+        .copied()
+        .filter(|&(lw, lh)| lw <= w && lh <= h)
+        .max_by_key(|&(lw, lh)| u64::from(lw) * u64::from(lh))
+        .unwrap_or((1280, 720))
+}
+
 /// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
-/// `uiResolution` +0x63C, +0x640). With it on, the title makes a second set
-/// of back buffers at that size, draws its interface into it and hands both
-/// planes over (`larp_gpu` planes stretches each over the window). With an
-/// output other than 4K it is on at 4K, as the back-buffer budget sized for
-/// that output expects (`apps/larp` hooks' `backbuffer_budget`); at 4K it is
-/// off, as the stock budget expects (a flag the title saved from a run at
-/// another size would otherwise stay on). The size is the run's, from its
-/// first apply: the title makes its back buffers once.
+/// `uiResolution` +0x63C, +0x640).
 ///
 /// # Safety
 /// `block` must be the title's settings block, writable.
@@ -927,11 +987,12 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
     }) else {
         return;
     };
-    let mut run = RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: inside the block (the table), by the caller.
     unsafe {
+        settle_output(block, (width_at, height_at), first, &mut guard, any_size);
+        let run = &guard.size;
         if first {
-            *run = (read(block, width_at, Kind::U32) as u32, read(block, height_at, Kind::U32) as u32);
             println!(
                 "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
                 run.0,

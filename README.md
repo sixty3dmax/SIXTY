@@ -1,6 +1,6 @@
 # SIXTY
 
-**[Download Windows x64 (`v2.5.3`)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)**
+**[Download Windows x64 (`v2.5.4`)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.4/SIXTY-v2.5.4-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)**
 
 **SIXTY** is a high-performance Windows x64 fork based on **[VODKA](https://github.com/skuza-oss/vodka)** (an Xbox Series DirectX 12 compatibility layer derived from `larp`). It runs the title from a local copy you supply and focuses on pushing **native rendered frame rates** (without Frame Generation), tighter CPU frame pacing, preserving **Ray-Traced Global Illumination**, and clean sandboxed setup.
 
@@ -22,7 +22,7 @@ In the latest **v2.3 (RC3)** CPU & pacing pass at **1440p Optimized High** (DLSS
 
 ## Download
 
-Download **[`SIXTY-v2.5.3-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.3/SIXTY-v2.5.3-windows-x64.zip)** (or browse [GitHub Releases](https://github.com/sixty3dmax/SIXTY/releases/latest)) and extract it anywhere:
+Download **[`SIXTY-v2.5.4-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.4/SIXTY-v2.5.4-windows-x64.zip)** (or browse [GitHub Releases](https://github.com/sixty3dmax/SIXTY/releases/latest)) and extract it anywhere:
 
 - **GUI Launcher (recommended):** run `launcher.exe`, click **Browse...**, and select your existing game files folder (`game_scarlett_master.exe`). Saves, settings, and shader caches stay portable in `user-data\`.
 - **Direct CLI (same as VODKA / `larp`):**
@@ -75,16 +75,19 @@ Download **[`SIXTY-v2.5.3-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/
 
 Both the **SIXTY runtime** (`apps/`, `crates/`, `shaders/`) and the **Win32 launcher** (`launcher/`) are 100% open source under **GPL-3.0-or-later**.
 
-### 1. Build the SIXTY runtime (`larp.exe`)
+### 1. Build the SIXTY runtime (`target/release/vodka.exe`)
 
 Requires Rust (`1.88+`, see `rust-toolchain.toml`) and MSVC Build Tools (Windows x64):
 
 ```powershell
-# Build the unified DirectX 12 runtime (target/release/larp.exe)
+# Build the unified DirectX 12 runtime (outputs target/release/vodka.exe)
 cargo build --release -p larp
 
 # Download verified official NVIDIA DLSS / Streamline, AMD FSR, Intel XeSS, D3D12 Agility SDK, and SDL3 runtimes
 .\scripts\get-runtimes.ps1 -Destination .\target\release
+
+# Run directly from the repository root
+.\Run-SIXTY-CLI.ps1 -GameExe "C:\path\to\game_scarlett_master.exe"
 ```
 
 ### 2. Build the Win32 launcher (`launcher.exe`)
@@ -95,17 +98,17 @@ cargo test
 cargo build --release
 ```
 
-The standalone launcher binary is written to `launcher/target/release/launcher.exe` (`+crt-static`, zero external DLL dependencies).
+The standalone launcher binary is written to `launcher/target/release/launcher.exe` (`+crt-static`, zero external DLL dependencies). Place it beside `bin\runtime\larp.exe` (or `bin\runtime\vodka.exe`).
 
 ---
 
-## Release Verification (`v2.5.3`)
+## Release Verification (`v2.5.4`)
 
 Verify downloaded binaries against `SHA256SUMS.txt` on the [Releases](https://github.com/sixty3dmax/SIXTY/releases) page:
 
-- **`SIXTY-v2.5.3-windows-x64.zip` SHA-256:** `0DC5C0DC7360703350BF726B250EA25E8D7AD5BD3FC7334F187EDD6FE6498C9B`
-- **`launcher.exe` SHA-256:** `B8201481B7769742010957D4C41E193D0C58805DFA47F787F1D4C07E52512FEC`
-- **`bin/runtime/larp.exe` SHA-256:** `FC0FAA8298B385D023721FD7D65C1F8D26410D7BA4D27109A66BD530C4DFA30D`
+- **`SIXTY-v2.5.4-windows-x64.zip` SHA-256:** `35EDA18F4914803A14844331C19123091DCF46493852EB403B523360E3F72176`
+- **`launcher.exe` SHA-256:** `EB8D106C8FD09E50D0BC1711D69ACFB68BAEE65DEBEC8E720858E2D0691846B3`
+- **`bin/runtime/larp.exe` SHA-256:** `1964EE128A6D814F0AEB4460189B492C95EDB011C471A601150E24484E0C50B3`
 - **`bin/runtime/streamline/sl.interposer.dll` SHA-256:** `B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF`
 - **`bin/runtime/xess/libxess.dll` SHA-256:** `251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7`
 - **`bin/runtime/SDL3.dll` SHA-256:** `66844F10251CC1C10619ED5D8E4E3224F564900EE6D69BA87D63DE782ADDAE40`

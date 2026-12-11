@@ -1486,13 +1486,20 @@ pub(crate) fn dlssg(on: bool, count: u32) -> Option<u32> {
     }
 }
 
-/// Forces a clean off -> on `slDLSSGSetOptions` cycle regardless of `GIVEN`,
-/// recovering DLSS-G after window focus loss (Alt-Tab) or DWM occlusion.
+/// Schedules a clean two-frame off -> on `slDLSSGSetOptions` cycle regardless
+/// of `GIVEN`, recovering DLSS-G after window focus loss (Alt-Tab) or stuck
+/// retries without calling `slDLSSGSetOptions` twice on the same frame (#227).
+///
+/// This frame calls `slDLSSGSetOptions(Off)` once and leaves `GIVEN` in the off
+/// state; the next present's `dlssg(true, count)` call sees `GIVEN != on` and
+/// re-enables DLSS-G cleanly on frame N+1.
 pub(crate) fn dlssg_rearm(count: u32) -> Option<u32> {
+    let requested = count.clamp(1, 3);
+    let cap = STEPPED_DOWN_MAX.load(Relaxed);
+    let effective = if cap > 0 { requested.min(cap) } else { requested };
     GIVEN.store(0, Relaxed);
     let _ = dlssg(false, 1);
-    GIVEN.store(0, Relaxed);
-    dlssg(true, count)
+    Some(effective)
 }
 
 /// Turns DLSS-G off cleanly before `IDXGISwapChain::ResizeBuffers` so

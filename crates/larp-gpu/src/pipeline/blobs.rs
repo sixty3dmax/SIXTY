@@ -162,6 +162,11 @@ pub(crate) fn save_created() {
         Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
         _ => {}
     }
+    match super::manifest::flush() {
+        Some(Ok(entries)) => tracing::debug!(entries, "pipeline warm manifest: saved for the next start"),
+        Some(Err(e)) => tracing::warn!(error = %e, "pipeline warm manifest: not saved"),
+        None => {}
+    }
 }
 
 /// The option of vkd3d-proton's `VKD3D_CONFIG` that has it keep compiled
@@ -446,6 +451,19 @@ thread_local! {
     static WARMING: std::cell::Cell<Warm> = const { std::cell::Cell::new(Warm {
         enabled:false, passed:false, expected:None, tried:false, retained:false }) };
     static DRAW_TRACE: std::cell::Cell<Option<NativeTrace>> = const { std::cell::Cell::new(None) };
+    /// The name of the pipeline [`pipeline`] was last asked for on this thread ([`take_last_name`]).
+    static LAST_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The name of the pipeline [`pipeline`] was last asked for on this thread,
+/// taken (so `None` until it is asked for another): what `super::manifest` keeps.
+pub(crate) fn take_last_name() -> Option<String> {
+    LAST_NAME.with(|name| name.borrow_mut().take())
+}
+
+/// The folder this run's blobs are kept in, if a cache folder is configured.
+pub(crate) fn entries_dir() -> Option<&'static Path> {
+    entries()
 }
 
 /// Restrict this TLS policy to this one host build, including on early unwind.
@@ -485,6 +503,7 @@ fn skip_warm() {
 /// Ordinary prewarm still skips an indexed blob. Only a history match
 /// may try bounded, validated bytes. Never pin an unknown first-seen PSO.
 pub(crate) fn pass_over_if_on_disk(name: &str) -> bool {
+    LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
     let mut w = WARMING.get();
     if !w.enabled || !on_disk(name) {
         return false;
@@ -562,7 +581,7 @@ fn trace_result(
 
 /// Whether the entry named `name` is queued for the writer or on disk at
 /// its full header's length (a damaged one is found when it is read).
-fn on_disk(name: &str) -> bool {
+pub(crate) fn on_disk(name: &str) -> bool {
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
@@ -929,6 +948,7 @@ pub(crate) fn pipeline(
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
     if kind != "compute" && pass_over_if_on_disk(name) {
         return Err(windows::core::Error::from(
             windows::Win32::Foundation::E_ABORT,

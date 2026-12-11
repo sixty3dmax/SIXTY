@@ -95,7 +95,7 @@ float3 oct24(float3 gba) {
 }
 
 float3 EnvBRDFApprox2(float3 SpecularColor, float alpha, float NoV) {
-    NoV = abs(NoV);
+    NoV = saturate(abs(NoV));
     float4 X;
     X.x = 1.f;
     X.y = NoV;
@@ -161,7 +161,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (camera != 0) {
         float2 ndc = float2(((float)id.x + 0.5) / width * 2.0 - 1.0, 1.0 - ((float)id.y + 0.5) / height * 2.0);
         float3 ray = normalize(ndc.x / scale_x * right + ndc.y / scale_y * up - back);
-        n_dot_v = saturate(dot(n, -ray));
+        n_dot_v = dot(n, -ray);
     }
 #if SPECULAR != 0
     specular = EnvBRDFApprox2(specular, roughness * roughness, n_dot_v);
