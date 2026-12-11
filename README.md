@@ -90,9 +90,23 @@ dodged://-239/8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3
 
 ---
 
-## Building the Launcher from Source
+## Building from Source
 
-The full Rust source for `launcher.exe` and the AppContainer runtime patch live in [`launcher/`](launcher/):
+Both the **SIXTY runtime** (`apps/`, `crates/`, `shaders/`) and the **Win32 launcher** (`launcher/`) are 100% open source under **GPL-3.0-or-later**.
+
+### 1. Build the SIXTY runtime (`larp.exe`)
+
+Requires Rust (`1.88+`, see `rust-toolchain.toml`) and MSVC Build Tools (Windows x64):
+
+```powershell
+# Build the unified DirectX 12 runtime (target/release/larp.exe)
+cargo build --release -p larp
+
+# Download verified official NVIDIA DLSS / Streamline, AMD FSR, Intel XeSS, D3D12 Agility SDK, and SDL3 runtimes
+.\scripts\get-runtimes.ps1 -Destination .\target\release
+```
+
+### 2. Build the Win32 launcher (`launcher.exe`)
 
 ```powershell
 cd launcher
@@ -100,7 +114,7 @@ cargo test
 cargo build --release
 ```
 
-The release binary is written to `launcher/target/release/launcher.exe` (`+crt-static`, zero external DLL dependencies).
+The standalone launcher binary is written to `launcher/target/release/launcher.exe` (`+crt-static`, zero external DLL dependencies).
 
 ---
 
@@ -121,7 +135,7 @@ Verify downloaded binaries against `SHA256SUMS.txt` on the [Releases](https://gi
 
 ## License & Credits
 
-The launcher wrapper in [`launcher/`](launcher/) is licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE) and [NOTICE.txt](NOTICE.txt)).
+SIXTY (both the runtime in `apps/` / `crates/` / `shaders/` and the launcher wrapper in [`launcher/`](launcher/)) is licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE) and [NOTICE.txt](NOTICE.txt)).
 
 SIXTY is built on top of the work of the upstream compatibility-layer community:
 - **[VODKA](https://github.com/skuza-oss/vodka)** by skuza and contributors — direct upstream base for SIXTY.
