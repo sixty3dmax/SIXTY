@@ -1,6 +1,6 @@
 # SIXTY
 
-**[Download Standalone (Windows x64)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.4/SIXTY-v2.4-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)** *(referral code: `76193`)*
+**[Download Standalone (Windows x64)](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.2/SIXTY-v2.5.2-windows-x64.zip)** · **[Join SIXTY on Fluxer](https://fluxer.gg/elq1WvIc)** · **[Play on DODGED](https://getdodged.com/)** *(referral code: `76193`)*
 
 **SIXTY** is a high-performance Windows x64 fork based on **[VODKA](https://github.com/skuza-oss/vodka)** (an Xbox Series DirectX 12 compatibility layer derived from `larp`). It runs the title from a local copy you supply and focuses on pushing **native rendered frame rates** (without Frame Generation), tighter CPU frame pacing, preserving **Ray-Traced Global Illumination**, and clean sandboxed setup.
 
@@ -24,7 +24,7 @@ In the latest **v2.3 (RC3)** CPU & pacing pass at **1440p Optimized High** (DLSS
 
 ### Option 1: Standalone (Portable Zip, No Extra Launcher)
 
-Download **[`SIXTY-v2.4-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/releases/download/v2.4/SIXTY-v2.4-windows-x64.zip)** (or browse [GitHub Releases](https://github.com/sixty3dmax/SIXTY/releases/latest)) and extract it anywhere:
+Download **[`SIXTY-v2.5.2-windows-x64.zip`](https://github.com/sixty3dmax/SIXTY/releases/download/v2.5.2/SIXTY-v2.5.2-windows-x64.zip)** (or browse [GitHub Releases](https://github.com/sixty3dmax/SIXTY/releases/latest)) and extract it anywhere:
 
 - **GUI Launcher (recommended):** run `launcher.exe`, click **Browse...**, and select your existing game files folder (`game_scarlett_master.exe`). Saves, settings, and shader caches stay portable in `user-data\`.
 - **Direct CLI (same as VODKA / `larp`):**
@@ -83,7 +83,7 @@ dodged://-239/8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3
 - **NVIDIA Shader Heap Fix:** on NVIDIA GPUs, to prevent Device Lost (`0x887A0005`) crashes, the launcher generates `Fix-NVIDIA-ShaderHeap.ps1` in your save folder. Run it once in PowerShell as Administrator.
 - **In-game hotkeys:**
   - `F10` - live graphics & runtime settings menu (synced two-way with the launcher)
-  - `F9` - GPU / VRAM / FPS stats overlay
+  - `F9` - performance telemetry HUD (press once for compact FPS/1% low, press twice for full panel with frametime graph, 0.1% low, stutter, CPU threads, GPU temp/RPM, and VRAM pool breakdown, press again to hide)
   - `F7` - first-person camera toggle
   - `Alt+Enter` - borderless / windowed toggle
 - **Input:** Keyboard & Mouse and Xbox (XInput) controllers work natively; DualSense / DS4 supported natively or via DS4Windows.
@@ -118,15 +118,15 @@ The standalone launcher binary is written to `launcher/target/release/launcher.e
 
 ---
 
-## Release Verification (`v2.4` / Release #8)
+## Release Verification (`v2.5.2` / Release #12)
 
 Verify downloaded binaries against `SHA256SUMS.txt` on the [Releases](https://github.com/sixty3dmax/SIXTY/releases) page:
 
-- **`SIXTY-v2.4-windows-x64.zip` SHA-256:** `C6523B6A3622EE1452FC6F43B56A756BDE37668FC1AE4A605CA80D588D848325`
+- **`SIXTY-v2.5.2-windows-x64.zip` SHA-256:** `EDDA167041759086B4EE0C53A2198BFFF34DB4E4188A1245E182A02AE4FF7548`
 - **Record ID (DODGED):** `8cd446d04f5e527abb9b6445f7d697017ac53c0e2195e2ed487c10d7539e52e3`
-- **Release #8 `manifestHash`:** `0aebe790f323ba2caaee0f3c9d14363b169c3ddacec069a038e53ca043c3cd06`
-- **`launcher.exe` SHA-256:** `09DAB06D3067019449571C936A84AA66D8667F9B15433887B2F9BF44A320CC0E`
-- **`bin/runtime/larp.exe` SHA-256:** `854A66BE3F74CDD5C10DC3B58D7F8335B725A8E297957EC1B2360835FB2BF09F`
+- **Release #12 `manifestHash`:** `9ba28c77acbd3d976cf76b8fa83addfa6aaec2bda96fb4aa4a036933fb202b3b`
+- **`launcher.exe` SHA-256:** `522AFBC3E66204F43D1E531A0B7E7051E63C246B7CE7A44373FECAB5F20789BA`
+- **`bin/runtime/larp.exe` SHA-256:** `BF5FE6227FF03EC1646F501E393D9018ED0B34E4FF334DAC8BAA473F8A8F97A0`
 - **`bin/runtime/streamline/sl.interposer.dll` SHA-256:** `B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF`
 - **`bin/runtime/xess/libxess.dll` SHA-256:** `251659DD84A3E84DE67C886A4186E01F3ECA49B00641906FE38BB6B807E5D5B7`
 - **`bin/runtime/SDL3.dll` SHA-256:** `66844F10251CC1C10619ED5D8E4E3224F564900EE6D69BA87D63DE782ADDAE40`

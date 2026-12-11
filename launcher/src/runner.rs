@@ -122,6 +122,7 @@ pub fn launch_runtime(env: &LaunchEnv, gpu: &GpuInfo, cfg: &LauncherConfig) -> R
     let bundled_bindings = runtime_dir.join("bindings.ini");
     let dlss_dir = bin_root.join("dlss");
     let fsr_dir = bin_root.join("fsr");
+    let streamline_dir = bin_root.join("streamline");
 
     ensure_bindings_ini_exists(&env.bindings_ini, &bundled_bindings)?;
 
@@ -206,6 +207,9 @@ pub fn launch_runtime(env: &LaunchEnv, gpu: &GpuInfo, cfg: &LauncherConfig) -> R
     }
     if fsr_dir.is_dir() {
         cmd.env("LARP_FSR_PATH", &fsr_dir);
+    }
+    if streamline_dir.is_dir() {
+        cmd.env("LARP_STREAMLINE_DIR", &streamline_dir);
     }
 
     // CLI args: `larp.exe run <title_exe> --execute --console <series-x|series-s> [--stream-budget <MB>] [-- -skipToIIS]`

@@ -548,6 +548,477 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     }
 }
 
+/// AppContainer compatibility shim for NVIDIA Streamline (`sl.common.dll`).
+///
+/// Inside a Windows AppContainer, `GetFinalPathNameByHandleW(..., VOLUME_NAME_DOS)`
+/// fails with `ERROR_ACCESS_DENIED` (5) because MountMgr queries are restricted,
+/// causing MSVC's `std::filesystem::weakly_canonical` inside `sl.common.dll` to
+/// throw and crash `sl.interposer.dll` (`0xC0000005`). `VOLUME_NAME_NT` (2) and
+/// `VOLUME_NAME_NONE` (4) succeed on the exact same already-open handle.
+///
+/// When running inside AppContainer only, we replace the 8-byte IAT pointer behind
+/// `kernel32!GetFinalPathNameByHandleW`'s `FF 25` forwarder (zero RWX pages) so
+/// `ERROR_ACCESS_DENIED` on `VOLUME_NAME_DOS` falls back cleanly to `VOLUME_NAME_NT`
+/// mapped through the process's own authorized drive letters.
+mod ac_compat {
+    use std::ffi::{OsStr, c_void};
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
+    use super::wide;
+
+    type GetFinalPathFn = unsafe extern "system" fn(isize, *mut u16, u32, u32) -> u32;
+    type GetFileAttrFn = unsafe extern "system" fn(*const u16) -> u32;
+    type GetFileAttrExFn = unsafe extern "system" fn(*const u16, i32, *mut c_void) -> i32;
+    type CreateFileWFn = unsafe extern "system" fn(*const u16, u32, u32, *mut c_void, u32, u32, *mut c_void) -> isize;
+    type CreateFile2Fn = unsafe extern "system" fn(*const u16, u32, u32, u32, *mut c_void) -> isize;
+    type FindFirstExFn = unsafe extern "system" fn(*const u16, i32, *mut c_void, i32, *mut c_void, u32) -> isize;
+    type ShGetKnownFolderPathFn = unsafe extern "system" fn(*const [u8; 16], u32, isize, *mut *mut u16) -> i32;
+
+    static ORIG: OnceLock<GetFinalPathFn> = OnceLock::new();
+    static ORIG_ATTR_W: OnceLock<GetFileAttrFn> = OnceLock::new();
+    static ORIG_ATTR: OnceLock<GetFileAttrExFn> = OnceLock::new();
+    static ORIG_CREATE_W: OnceLock<CreateFileWFn> = OnceLock::new();
+    static ORIG_CREATE2: OnceLock<CreateFile2Fn> = OnceLock::new();
+    static ORIG_FIND: OnceLock<FindFirstExFn> = OnceLock::new();
+    static ORIG_KNOWN_FOLDER: OnceLock<ShGetKnownFolderPathFn> = OnceLock::new();
+    static AC_PROGRAMDATA: OnceLock<Vec<u16>> = OnceLock::new();
+    static VOL_MAP: OnceLock<Vec<(Vec<u16>, Vec<u16>)>> = OnceLock::new();
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+
+    /// `FOLDERID_ProgramData` = `{62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}` (little-endian GUID bytes).
+    const FOLDERID_PROGRAM_DATA: [u8; 16] = [
+        0x82, 0x5d, 0xab, 0x62, 0xc1, 0xfd, 0xc3, 0x4d, 0xa9, 0xdd, 0x07, 0x0d, 0x1d, 0x49, 0x5d, 0x97,
+    ];
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoTaskMemAlloc(cb: usize) -> *mut c_void;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+        fn GetLastError() -> u32;
+        fn SetLastError(err: u32);
+        fn VirtualProtect(addr: *mut c_void, size: usize, new_prot: u32, old_prot: *mut u32) -> i32;
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            sa: *mut c_void,
+            disp: u32,
+            flags: u32,
+            tmpl: *mut c_void,
+        ) -> isize;
+        fn GetFinalPathNameByHandleW(h: isize, buf: *mut u16, cch: u32, flags: u32) -> u32;
+        fn CloseHandle(h: isize) -> i32;
+    }
+
+    pub(super) fn is_appcontainer() -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle as WinCloseHandle, HANDLE};
+        use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenIsAppContainer};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        // SAFETY: standard read-only query against current process token.
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return false;
+            }
+            let mut is_ac: u32 = 0;
+            let mut ret: u32 = 0;
+            let ok = GetTokenInformation(
+                token,
+                TokenIsAppContainer,
+                (&mut is_ac as *mut u32).cast(),
+                size_of::<u32>() as u32,
+                &mut ret,
+            );
+            WinCloseHandle(token);
+            ok != 0 && is_ac != 0
+        }
+    }
+
+    fn build_volume_map(seed_paths: &[PathBuf]) -> Vec<(Vec<u16>, Vec<u16>)> {
+        const FILE_READ_ATTRIBUTES: u32 = 0x80;
+        const FILE_SHARE_ALL: u32 = 7;
+        const OPEN_EXISTING: u32 = 3;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const VOLUME_NAME_NT: u32 = 2;
+        const VOLUME_NAME_NONE: u32 = 4;
+
+        let mut map: Vec<(Vec<u16>, Vec<u16>)> = Vec::new();
+        for p in seed_paths {
+            let text = p.to_string_lossy();
+            let stripped = text.strip_prefix(r"\\?\").unwrap_or(&text);
+            let bytes = stripped.as_bytes();
+            if bytes.len() < 2 || bytes[1] != b':' || !bytes[0].is_ascii_alphabetic() {
+                continue;
+            }
+            let drive = (bytes[0] as char).to_ascii_uppercase();
+            let w = wide(p.as_os_str());
+            // SAFETY: null-terminated path to an existing authorized directory/file.
+            let h = unsafe {
+                CreateFileW(
+                    w.as_ptr(),
+                    FILE_READ_ATTRIBUTES,
+                    FILE_SHARE_ALL,
+                    std::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS,
+                    std::ptr::null_mut(),
+                )
+            };
+            if h == -1 {
+                continue;
+            }
+            let mut nt = [0u16; 1024];
+            let mut none = [0u16; 1024];
+            // SAFETY: valid handle and bounded UTF-16 buffers.
+            let (n_nt, n_none) = unsafe {
+                let a = GetFinalPathNameByHandleW(h, nt.as_mut_ptr(), nt.len() as u32, VOLUME_NAME_NT) as usize;
+                let b = GetFinalPathNameByHandleW(h, none.as_mut_ptr(), none.len() as u32, VOLUME_NAME_NONE) as usize;
+                CloseHandle(h);
+                (a, b)
+            };
+            if n_nt > n_none && n_none > 0 && n_nt < nt.len() && n_none < none.len() && nt[n_nt - n_none..n_nt] == none[..n_none] {
+                let nt_prefix = nt[..n_nt - n_none].to_vec();
+                let dos_prefix: Vec<u16> = format!(r"\\?\{drive}:").encode_utf16().collect();
+                if !map.iter().any(|(k, _)| k == &nt_prefix) {
+                    map.push((nt_prefix, dos_prefix));
+                }
+            }
+        }
+        map
+    }
+
+    unsafe extern "system" fn hooked_get_final_path(h: isize, buf: *mut u16, cch: u32, flags: u32) -> u32 {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+        const VOLUME_NAME_MASK: u32 = 0x7;
+        const VOLUME_NAME_NT: u32 = 2;
+        const VOLUME_NAME_NONE: u32 = 4;
+
+        let Some(&orig) = ORIG.get() else {
+            return 0;
+        };
+        // SAFETY: forwarding caller's arguments directly to original kernelbase!GetFinalPathNameByHandleW.
+        let res = unsafe { orig(h, buf, cch, flags) };
+        if res != 0 {
+            return res;
+        }
+        // SAFETY: reading thread-local Win32 error set by `orig`.
+        let err = unsafe { GetLastError() };
+        if err != ERROR_ACCESS_DENIED || (flags & VOLUME_NAME_MASK) != 0 {
+            return 0;
+        }
+
+        let mut nt = [0u16; 2048];
+        // SAFETY: calling original API on caller's valid handle with VOLUME_NAME_NT.
+        let n_nt = unsafe { orig(h, nt.as_mut_ptr(), nt.len() as u32, (flags & !VOLUME_NAME_MASK) | VOLUME_NAME_NT) } as usize;
+        if n_nt == 0 || n_nt >= nt.len() {
+            // SAFETY: preserving original error code.
+            unsafe { SetLastError(err) };
+            return 0;
+        }
+
+        let Some(map) = VOL_MAP.get() else {
+            unsafe { SetLastError(err) };
+            return 0;
+        };
+        let mut dos: Vec<u16> = Vec::with_capacity(n_nt + 8);
+        for (nt_pref, dos_pref) in map {
+            if n_nt >= nt_pref.len() && nt[..nt_pref.len()] == nt_pref[..] {
+                dos.extend_from_slice(dos_pref);
+                dos.extend_from_slice(&nt[nt_pref.len()..n_nt]);
+                break;
+            }
+        }
+        if dos.is_empty()
+            && let Some((_, dos_pref)) = map.first()
+        {
+            let mut rel = [0u16; 2048];
+            let n_rel = unsafe { orig(h, rel.as_mut_ptr(), rel.len() as u32, (flags & !VOLUME_NAME_MASK) | VOLUME_NAME_NONE) } as usize;
+            if n_rel > 0 && n_rel < rel.len() {
+                dos.extend_from_slice(dos_pref);
+                dos.extend_from_slice(&rel[..n_rel]);
+            }
+        }
+        if dos.is_empty() {
+            unsafe { SetLastError(err) };
+            return 0;
+        }
+
+        let needed = dos.len() as u32;
+        if cch <= needed || buf.is_null() {
+            unsafe { SetLastError(ERROR_INSUFFICIENT_BUFFER) };
+            return needed + 1;
+        }
+        // SAFETY: caller supplied `buf` with capacity `cch > dos.len()`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(dos.as_ptr(), buf, dos.len());
+            *buf.add(dos.len()) = 0;
+            SetLastError(0);
+        }
+        needed
+    }
+
+    /// Matches Streamline's `ProgramData` / `ProgramData\NVIDIA\...` OTA paths.
+    /// Inside AppContainer these return `ERROR_ACCESS_DENIED (5)`, causing MSVC STL's
+    /// `std::filesystem::weakly_canonical` in `sl.common.dll` to throw an unhandled
+    /// exception. Reporting `ERROR_PATH_NOT_FOUND (3)` still denies access identically
+    /// while letting `weakly_canonical` treat the absent OTA folder cleanly.
+    unsafe fn is_nvidia_programdata(p: *const u16) -> bool {
+        if p.is_null() {
+            return false;
+        }
+        let mut len = 0usize;
+        // SAFETY: scanning caller-provided NUL-terminated UTF-16 path with upper bound.
+        while len < 320 && unsafe { *p.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: `p[..len]` is valid initialized UTF-16.
+        let raw = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) });
+        let norm = raw.to_ascii_lowercase().replace('/', "\\");
+        let rest = norm.strip_prefix(r"\\?\").unwrap_or(&norm);
+        let after_drive = if rest.len() >= 3 && rest.as_bytes()[1] == b':' && rest.as_bytes()[2] == b'\\' {
+            &rest[3..]
+        } else {
+            rest
+        };
+        let trimmed = after_drive.trim_end_matches('\\');
+        trimmed == "programdata" || trimmed == r"programdata\nvidia" || trimmed.starts_with(r"programdata\nvidia\")
+    }
+
+    unsafe extern "system" fn hooked_get_file_attr_w(p: *const u16) -> u32 {
+        const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_PATH_NOT_FOUND: u32 = 3;
+        let Some(&orig) = ORIG_ATTR_W.get() else {
+            return INVALID_FILE_ATTRIBUTES;
+        };
+        let attr = unsafe { orig(p) };
+        if attr == INVALID_FILE_ATTRIBUTES && unsafe { GetLastError() } == ERROR_ACCESS_DENIED && unsafe { is_nvidia_programdata(p) } {
+            unsafe { SetLastError(ERROR_PATH_NOT_FOUND) };
+        }
+        attr
+    }
+
+    unsafe extern "system" fn hooked_get_file_attr_ex(p: *const u16, lvl: i32, info: *mut c_void) -> i32 {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_PATH_NOT_FOUND: u32 = 3;
+        let Some(&orig) = ORIG_ATTR.get() else {
+            return 0;
+        };
+        let ok = unsafe { orig(p, lvl, info) };
+        if ok == 0 && unsafe { GetLastError() } == ERROR_ACCESS_DENIED && unsafe { is_nvidia_programdata(p) } {
+            unsafe { SetLastError(ERROR_PATH_NOT_FOUND) };
+        }
+        ok
+    }
+
+    unsafe extern "system" fn hooked_create_file_w(
+        p: *const u16,
+        access: u32,
+        share: u32,
+        sa: *mut c_void,
+        disp: u32,
+        flags: u32,
+        tmpl: *mut c_void,
+    ) -> isize {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_PATH_NOT_FOUND: u32 = 3;
+        let Some(&orig) = ORIG_CREATE_W.get() else {
+            return -1;
+        };
+        let h = unsafe { orig(p, access, share, sa, disp, flags, tmpl) };
+        if h == -1 && unsafe { GetLastError() } == ERROR_ACCESS_DENIED && unsafe { is_nvidia_programdata(p) } {
+            unsafe { SetLastError(ERROR_PATH_NOT_FOUND) };
+        }
+        h
+    }
+
+    unsafe extern "system" fn hooked_sh_get_known_folder_path(
+        rfid: *const [u8; 16],
+        flags: u32,
+        token: isize,
+        out_path: *mut *mut u16,
+    ) -> i32 {
+        if !rfid.is_null()
+            && !out_path.is_null()
+            && unsafe { *rfid } == FOLDERID_PROGRAM_DATA
+            && let Some(ac_pd) = AC_PROGRAMDATA.get()
+        {
+            let bytes = ac_pd.len() * size_of::<u16>();
+            // SAFETY: CoTaskMemAlloc matches caller's CoTaskMemFree contract for SHGetKnownFolderPath.
+            let mem = unsafe { CoTaskMemAlloc(bytes) as *mut u16 };
+            if !mem.is_null() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(ac_pd.as_ptr(), mem, ac_pd.len());
+                    *out_path = mem;
+                }
+                return 0; // S_OK
+            }
+        }
+        let Some(&orig) = ORIG_KNOWN_FOLDER.get() else {
+            return -2147467259; // E_FAIL
+        };
+        unsafe { orig(rfid, flags, token, out_path) }
+    }
+
+    unsafe extern "system" fn hooked_create_file2(p: *const u16, access: u32, share: u32, disp: u32, ext: *mut c_void) -> isize {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_PATH_NOT_FOUND: u32 = 3;
+        let Some(&orig) = ORIG_CREATE2.get() else {
+            return -1;
+        };
+        let h = unsafe { orig(p, access, share, disp, ext) };
+        if h == -1 && unsafe { GetLastError() } == ERROR_ACCESS_DENIED && unsafe { is_nvidia_programdata(p) } {
+            unsafe { SetLastError(ERROR_PATH_NOT_FOUND) };
+        }
+        h
+    }
+
+    unsafe extern "system" fn hooked_find_first_ex(
+        p: *const u16,
+        lvl: i32,
+        data: *mut c_void,
+        op: i32,
+        filter: *mut c_void,
+        flags: u32,
+    ) -> isize {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        const ERROR_PATH_NOT_FOUND: u32 = 3;
+        let Some(&orig) = ORIG_FIND.get() else {
+            return -1;
+        };
+        let h = unsafe { orig(p, lvl, data, op, filter, flags) };
+        if h == -1 && unsafe { GetLastError() } == ERROR_ACCESS_DENIED && unsafe { is_nvidia_programdata(p) } {
+            unsafe { SetLastError(ERROR_PATH_NOT_FOUND) };
+        }
+        h
+    }
+
+    /// Swaps the 8-byte IAT pointer behind either a 6-byte `FF 25 disp32` or
+    /// 7-byte `48 FF 25 disp32` Windows API-set forwarder stub (zero RWX pages).
+    unsafe fn swap_forwarder(module: *mut c_void, name: &[u8], replacement: *mut c_void) -> Option<*mut c_void> {
+        // SAFETY: inspecting Windows DLL's own `FF 25` / `48 FF 25` forwarder stub to swap its 8-byte IAT slot.
+        unsafe {
+            let stub = GetProcAddress(module, name.as_ptr()) as *const u8;
+            if stub.is_null() {
+                return None;
+            }
+            let (disp_off, insn_len) = if *stub == 0xFF && *stub.add(1) == 0x25 {
+                (2usize, 6isize)
+            } else if *stub == 0x48 && *stub.add(1) == 0xFF && *stub.add(2) == 0x25 {
+                (3usize, 7isize)
+            } else {
+                return None;
+            };
+            let disp = std::ptr::read_unaligned(stub.add(disp_off) as *const i32) as isize;
+            let slot = stub.offset(insn_len + disp) as *mut *mut c_void;
+            let orig_ptr = *slot;
+            if orig_ptr.is_null() {
+                return None;
+            }
+            const PAGE_READWRITE: u32 = 0x04;
+            let mut old_prot: u32 = 0;
+            if VirtualProtect(slot.cast(), size_of::<*mut c_void>(), PAGE_READWRITE, &mut old_prot) == 0 {
+                return None;
+            }
+            std::ptr::write_volatile(slot, replacement);
+            let _ = VirtualProtect(slot.cast(), size_of::<*mut c_void>(), old_prot, &mut old_prot);
+            Some(orig_ptr)
+        }
+    }
+
+    pub(super) fn install_if_appcontainer(streamline_dir: &Path, dlss_dir: Option<&OsStr>) -> Option<PathBuf> {
+        if !is_appcontainer() {
+            return None;
+        }
+        let ac_base = std::env::var_os("LARP_CACHE_DIR")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()))
+            .map(PathBuf::from);
+        let installed = *INSTALLED.get_or_init(|| {
+            if let Some(ref base) = ac_base {
+                let pd = base.join("programdata");
+                let _ = std::fs::create_dir_all(pd.join(r"NVIDIA\NGX\models"));
+                let _ = AC_PROGRAMDATA.set(wide(pd.as_os_str()));
+            }
+            let mut seeds = vec![streamline_dir.to_path_buf()];
+            if let Some(d) = dlss_dir {
+                seeds.push(PathBuf::from(d));
+            }
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(parent) = exe.parent()
+            {
+                seeds.push(parent.to_path_buf());
+            }
+            for var in ["LARP_GAME_DIR", "LARP_DATA_DIR", "LARP_CACHE_DIR", "LOCALAPPDATA"] {
+                if let Some(v) = std::env::var_os(var).filter(|s| !s.is_empty()) {
+                    seeds.push(PathBuf::from(v));
+                }
+            }
+            let map = build_volume_map(&seeds);
+            if map.is_empty() {
+                tracing::warn!("Streamline AppContainer compat: could not build volume-to-drive map");
+                return false;
+            }
+            let _ = VOL_MAP.set(map);
+
+            // SAFETY: swapping kernel32 + shell32 IAT forwarders for AppContainer Streamline compat.
+            unsafe {
+                let k32 = GetModuleHandleW(wide(OsStr::new("kernel32.dll")).as_ptr());
+                if k32.is_null() {
+                    return false;
+                }
+                let Some(orig_final) = swap_forwarder(k32, b"GetFinalPathNameByHandleW\0", hooked_get_final_path as *const () as *mut c_void) else {
+                    tracing::warn!("Streamline AppContainer compat: could not hook GetFinalPathNameByHandleW");
+                    return false;
+                };
+                let _ = ORIG.set(std::mem::transmute::<*mut c_void, GetFinalPathFn>(orig_final));
+                if let Some(p) = swap_forwarder(k32, b"GetFileAttributesW\0", hooked_get_file_attr_w as *const () as *mut c_void) {
+                    let _ = ORIG_ATTR_W.set(std::mem::transmute::<*mut c_void, GetFileAttrFn>(p));
+                }
+                if let Some(p) = swap_forwarder(k32, b"GetFileAttributesExW\0", hooked_get_file_attr_ex as *const () as *mut c_void) {
+                    let _ = ORIG_ATTR.set(std::mem::transmute::<*mut c_void, GetFileAttrExFn>(p));
+                }
+                if let Some(p) = swap_forwarder(k32, b"CreateFileW\0", hooked_create_file_w as *const () as *mut c_void) {
+                    let _ = ORIG_CREATE_W.set(std::mem::transmute::<*mut c_void, CreateFileWFn>(p));
+                }
+                if let Some(p) = swap_forwarder(k32, b"CreateFile2\0", hooked_create_file2 as *const () as *mut c_void) {
+                    let _ = ORIG_CREATE2.set(std::mem::transmute::<*mut c_void, CreateFile2Fn>(p));
+                }
+                if let Some(p) = swap_forwarder(k32, b"FindFirstFileExW\0", hooked_find_first_ex as *const () as *mut c_void) {
+                    let _ = ORIG_FIND.set(std::mem::transmute::<*mut c_void, FindFirstExFn>(p));
+                }
+                let mut sh32_hooked = false;
+                let sh32 = LoadLibraryW(wide(OsStr::new("shell32.dll")).as_ptr());
+                if !sh32.is_null()
+                    && let Some(p) = swap_forwarder(sh32, b"SHGetKnownFolderPath\0", hooked_sh_get_known_folder_path as *const () as *mut c_void)
+                {
+                    let _ = ORIG_KNOWN_FOLDER.set(std::mem::transmute::<*mut c_void, ShGetKnownFolderPathFn>(p));
+                    sh32_hooked = true;
+                }
+                tracing::info!(
+                    sh32_programdata = sh32_hooked,
+                    "Streamline AppContainer compat: kernel32 + shell32 fallback active"
+                );
+                true
+            }
+        });
+        if !installed {
+            return None;
+        }
+        let log_dir = ac_base?.join("streamline-logs");
+        std::fs::create_dir_all(&log_dir).ok()?;
+        Some(log_dir)
+    }
+}
+
 fn load(device: &ID3D12Device) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let dir = folder().ok_or("no folder for its files")?;
@@ -555,6 +1026,8 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     if !interposer.is_file() {
         return Err(format!("no {}", interposer.display()));
     }
+    let dlss = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty());
+    let ac_log_dir = ac_compat::install_if_appcontainer(&dir, dlss.as_deref());
     verify_signature(&interposer)?;
     let path = wide(interposer.as_os_str());
     // SAFETY: a terminated full path to a signed library.
@@ -594,7 +1067,6 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
     };
     // Kept for the run: Streamline may read the preferences' strings later.
     // Its own folder first, then DLSS's (the module's comment).
-    let dlss = std::env::var_os("LARP_DLSS_PATH").filter(|p| !p.is_empty());
     let paths: &'static [*const u16] = Box::leak(
         std::iter::once(dir.as_os_str())
             .chain(dlss.as_deref())
@@ -602,6 +1074,10 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
             .collect::<Vec<_>>()
             .into_boxed_slice(),
     );
+    let path_to_logs_and_data: *const u16 = ac_log_dir
+        .as_deref()
+        .map(|p| Box::leak(wide(p.as_os_str()).into_boxed_slice()).as_ptr())
+        .unwrap_or(std::ptr::null());
     let features: &'static [u32; 3] = &[FEATURE_DLSS_G, FEATURE_REFLEX, FEATURE_PCL];
     let preferences = Preferences {
         base: Base::new(Guid(0x1ca10965, 0xbf8e, 0x432b, [0x8d, 0xa1, 0x67, 0x16, 0xd8, 0x79, 0xfb, 0x14]), 1),
@@ -609,7 +1085,7 @@ fn load(device: &ID3D12Device) -> Result<Api, String> {
         log_level: 1,
         paths_to_plugins: paths.as_ptr(),
         num_paths_to_plugins: paths.len() as u32,
-        path_to_logs_and_data: std::ptr::null(),
+        path_to_logs_and_data,
         allocate_callback: std::ptr::null(),
         release_callback: std::ptr::null(),
         log_message_callback: Some(log_message),
