@@ -128,6 +128,11 @@ fn run_nvprofile_query(runtime_exe: &Path) -> ShaderHeapStatus {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
+    if std::env::var_os("ALLUSERSPROFILE").is_none() {
+        let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let all_users = format!("{}\\ProgramData", sys_drive.trim_end_matches('\\'));
+        cmd.env("ALLUSERSPROFILE", all_users);
+    }
     if let Some(dir) = runtime_exe.parent() {
         cmd.current_dir(dir);
     }

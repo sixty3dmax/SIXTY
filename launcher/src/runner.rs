@@ -194,6 +194,16 @@ pub fn launch_runtime(env: &LaunchEnv, gpu: &GpuInfo, cfg: &LauncherConfig) -> R
         .env("LARP_DSTORAGE_CACHE_GB", ds_cap_gb.to_string())
         .env("LARP_MNK_BINDINGS", &env.bindings_ini);
 
+    // NVIDIA's D3D12 driver (nvwgf2umx.dll) and NVAPI DRS locate `nvdrsdb0.bin` via
+    // `%ALLUSERSPROFILE%\NVIDIA Corporation\Drs\`. DODGED's AppContainer sandbox strips
+    // `ALLUSERSPROFILE`, causing the driver to ignore the `larp` profile (large shader heap
+    // bit `0x001ABC0F |= 0x40000000`) and eventually hit `0x887A0005` (`DXGI_ERROR_DEVICE_REMOVED`).
+    if std::env::var_os("ALLUSERSPROFILE").is_none() {
+        let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let all_users = format!("{}\\ProgramData", sys_drive.trim_end_matches('\\'));
+        cmd.env("ALLUSERSPROFILE", all_users);
+    }
+
     // Output resolution is launch-only in the runtime (`When::Start`), passed via LARP_RESOLUTION.
     if !cfg.resolution.is_empty() && cfg.resolution != "default" {
         cmd.env("LARP_RESOLUTION", &cfg.resolution);

@@ -347,6 +347,18 @@ pub fn ensure() -> Outcome {
     if crate::host::on_wine() {
         return Outcome::NotHere("under Wine, whose driver has no settings database".to_owned());
     }
+    // NVIDIA's DRS API (nvapi64.dll) and D3D12 driver locate `nvdrsdb0.bin` via
+    // `%ALLUSERSPROFILE%\NVIDIA Corporation\Drs\`. Sandboxed launches (e.g.
+    // AppContainer) with a minimal environment block omit `ALLUSERSPROFILE`,
+    // causing DRS to fall back to an empty in-memory DB and ignore the large
+    // shader heap bit (`0x001ABC0F |= 0x40000000`). Populate it before loading
+    // NVAPI / D3D12 when missing.
+    if std::env::var_os("ALLUSERSPROFILE").is_none() {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let program_data = format!("{}\\ProgramData", drive.trim_end_matches('\\'));
+        // SAFETY: called single-threaded during startup before device creation or worker spawn.
+        unsafe { std::env::set_var("ALLUSERSPROFILE", program_data) };
+    }
     let api = match load() {
         Ok(api) => api,
         Err(why) => return Outcome::NotHere(why),
