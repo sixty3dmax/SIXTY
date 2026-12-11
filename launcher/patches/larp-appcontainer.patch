@@ -1,0 +1,119 @@
+﻿diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
+index 2dee351..1452b4f 100644
+--- a/apps/larp/src/run.rs
++++ b/apps/larp/src/run.rs
+@@ -30,11 +30,11 @@ pub fn run(
+     }
+ 
+     let images = cfg.cache_subdir("images")?;
+-    larp_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
++    larp_hle::modules::d3d12x::use_shader_cache(cache_dir_override("LARP_SHADER_CACHE_DIR", &cfg, "shaders")?);
+     // Our replacement shaders, before the title starts.
+     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
+     // DirectStorage's decoded results, beside the translations.
+-    larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
++    larp_hle::modules::dstorage::use_cache(cache_dir_override("LARP_DSTORAGE_CACHE_DIR", &cfg, "dstorage")?);
+     let image = larp_loader::load(&prepared, &images)?;
+     // The title's watchdog is fed while a draw or dispatch waits for its
+     // pipeline (`larp_gpu::pipeline`, "wait for every pipeline").
+@@ -310,6 +310,17 @@ pub fn run(
+     Ok(())
+ }
+ 
++/// Optional env override for non-executable caches (`shaders`, `dstorage`) so
++/// AppContainer runs can keep them outside `C:\...\AC\` on the game/save drive.
++fn cache_dir_override(var: &str, cfg: &larp_core::Config, sub: &str) -> Result<std::path::PathBuf> {
++    if let Some(raw) = std::env::var_os(var)
++        && !raw.to_string_lossy().trim().is_empty()
++    {
++        return larp_core::config::cache_dir_at(&std::path::PathBuf::from(raw));
++    }
++    cfg.cache_subdir(sub)
++}
++
+ /// The title's calls into the console's ray-tracing structure builder
+ /// (`XboxBvhBuilder.dll`) go to `larp_gpu::bvh`, which answers the prebuild with the host's
+ /// sizes and the build, rehydrate and copy calls with host structures alone (the prebuild with
+diff --git a/crates/larp-core/src/config.rs b/crates/larp-core/src/config.rs
+index 0f9ba43..bbf2b93 100644
+--- a/crates/larp-core/src/config.rs
++++ b/crates/larp-core/src/config.rs
+@@ -40,11 +40,15 @@ impl Config {
+     }
+ }
+ 
++/// Ensures `dir` lies outside the source tree and creates it.
++pub fn cache_dir_at(dir: &Path) -> Result<PathBuf> {
++    ensure_outside_repo(dir)?;
++    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
++    Ok(dir.to_path_buf())
++}
++
+ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
+-    let dir = root.join(sub);
+-    ensure_outside_repo(&dir)?;
+-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+-    Ok(dir)
++    cache_dir_at(&root.join(sub))
+ }
+ 
+ /// `%LOCALAPPDATA%/larp/<name>` (elsewhere the XDG or home cache).
+diff --git a/crates/larp-core/src/policy.rs b/crates/larp-core/src/policy.rs
+index b22026c..1615919 100644
+--- a/crates/larp-core/src/policy.rs
++++ b/crates/larp-core/src/policy.rs
+@@ -85,18 +85,28 @@ fn resolve(path: &Path) -> Result<PathBuf, PolicyError> {
+                 }
+                 return Ok(normalize(&out));
+             }
+-            Err(source) => match (existing.parent(), existing.file_name()) {
+-                (Some(parent), Some(name)) => {
+-                    rest.push(name.to_os_string());
+-                    existing = parent;
++            Err(source) => {
++                // Inside Windows AppContainer, GetFinalPathNameByHandleW(VOLUME_NAME_DOS)
++                // fails with ERROR_ACCESS_DENIED because MountPointManager is inaccessible.
++                // Fall back to std::path::absolute + lexical normalization so `.larp-root`
++                // ancestor checks still run cleanly.
++                if source.kind() == std::io::ErrorKind::PermissionDenied {
++                    let abs = std::path::absolute(path).unwrap_or_else(|_| absolute.clone());
++                    return Ok(normalize(&abs));
+                 }
+-                _ => {
+-                    return Err(PolicyError::Io {
+-                        path: path.to_path_buf(),
+-                        source,
+-                    });
++                match (existing.parent(), existing.file_name()) {
++                    (Some(parent), Some(name)) => {
++                        rest.push(name.to_os_string());
++                        existing = parent;
++                    }
++                    _ => {
++                        return Err(PolicyError::Io {
++                            path: path.to_path_buf(),
++                            source,
++                        });
++                    }
+                 }
+-            },
++            }
+         }
+     }
+ }
+diff --git a/crates/larp-hle/src/modules/lifecycle.rs b/crates/larp-hle/src/modules/lifecycle.rs
+index d8647e8..ae5d35e 100644
+--- a/crates/larp-hle/src/modules/lifecycle.rs
++++ b/crates/larp-hle/src/modules/lifecycle.rs
+@@ -265,6 +265,11 @@ pub(crate) fn relaunch(args: Vec<std::ffi::OsString>) {
+     let spawned = std::env::current_exe().and_then(|exe| {
+         let mut command = std::process::Command::new(exe);
+         command.args(&args);
++        #[cfg(windows)]
++        {
++            use std::os::windows::process::CommandExt;
++            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
++        }
+         if duplicated {
+             command.env(RELAUNCHED_FROM, (me as usize).to_string());
+         }
