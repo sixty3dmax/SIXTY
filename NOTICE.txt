@@ -1,0 +1,38 @@
+SIXTY (v2.3) - Windows x64 Compatibility Runtime & Launcher
+===========================================================
+
+License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
+Full license text is included in the LICENSE file alongside this notice.
+This software comes with ABSOLUTELY NO WARRANTY (GPL-3.0 Sections 15-16).
+
+1. Upstream Basis & Attribution
+-------------------------------
+SIXTY is based on VODKA (https://github.com/skuza-oss/vodka) and upstream larp
+(Xbox Series compatibility layer), incorporating upstream work from VIctory,
+XCL, Darner, OceanDrive, VI-Ultrawide, GIMZZY, and MiniXS under GPL-3.0-or-later.
+
+2. Open-Source Launcher Wrapper (`launcher/`)
+---------------------------------------------
+- `launcher/`: original open-source Rust Win32 launcher wrapper (`launcher.exe`)
+  with DPI-aware settings UI, two-way `settings.ini` sync with the in-game F10
+  menu, built-in Save Manager (Import / Export / custom folder), and Windows
+  AppContainer compatibility.
+- `launcher/patches/larp-appcontainer.patch`: minimal Windows AppContainer
+  adaptations (canonicalize PermissionDenied fallback, `LARP_SHADER_CACHE_DIR`
+  and `LARP_DSTORAGE_CACHE_DIR` overrides, `CREATE_NO_WINDOW` on relaunch).
+
+3. Third-Party Redistributable Libraries (in distributed runtime packages)
+--------------------------------------------------------------------------
+Separate dynamically loaded redistributable libraries shipped unmodified under
+their own respective licenses (not GPL-3.0):
+  * Microsoft DirectX 12 Agility SDK
+  * Microsoft Visual C++ Redistributable
+  * NVIDIA DLSS runtime
+  * AMD FidelityFX SDK
+
+4. Game Data Disclaimer
+-----------------------
+This repository and distributed SIXTY releases contain NO copyrighted game
+files, game assets, saves, or caches. Supply your own local copy of the title.
+SIXTY is an independent project and is not affiliated with the title's developer
+or publisher.
